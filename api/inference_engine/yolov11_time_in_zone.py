@@ -1,9 +1,20 @@
+import os
+import shutil
+import subprocess
+from typing import Optional
+from datetime import datetime, timedelta
 from ultralytics import YOLO
 import supervision as sv
 import numpy as np
-from datetime import datetime, timedelta
 from database.detections import InsertDetectionTime
 from inference_engine.utils.general import find_in_list
+from inference_engine.utils.timers import FPSBasedTimer
+
+COLORS = sv.ColorPalette.from_hex(["#E6194B", "#3CB44B", "#FFE119", "#3C76D1"])
+COLOR_ANNOTATOR = sv.ColorAnnotator(color=COLORS)
+LABEL_ANNOTATOR = sv.LabelAnnotator(
+    color=COLORS, text_color=sv.Color.from_hex("#000000")
+)
 
 
 class TrackedObject:
@@ -75,19 +86,12 @@ class TimeInZone:
         self.start_time = start_time
         self.weights_path = weights_path
         self.zone_id = zone_id
-        # Hiperparámetros para vista cenital (desde arriba)
         self.confidence = 0.5
         self.iou = 0.4
         self.classes = classes
-
-        # Parámetros específicos para vista cenital
         self.min_detection_size = 20
         self.max_detection_size = 200
-
-        # Manager para persistir detection times directamente en DB
         self.detection_manager = DetectionTimeManager()
-
-        # Diccionario para trackear objetos activos: {tracker_id: TrackedObject}
         self.active_tracks = {}
 
     def init_model(self):
@@ -124,7 +128,6 @@ class TimeInZone:
                 tracked_obj = self.active_tracks[tracker_id]
                 tracked_obj.end_tracking(video_time)
 
-                # Guardar detection time en la base de datos
                 duration = tracked_obj.get_duration_seconds()
                 if duration > 0:
                     success = self.detection_manager.send_detection_time(
@@ -136,7 +139,6 @@ class TimeInZone:
                     if success:
                         print(f"📊 Detection time registrado: ID {tracker_id}, {duration}s")
 
-                # Remover del tracking activo
                 del self.active_tracks[tracker_id]
                 print(f"🔴 Objeto perdido del tracking: ID {tracker_id}")
 
@@ -159,13 +161,103 @@ class TimeInZone:
         self.active_tracks.clear()
         print("🧹 Tracking activo limpiado")
 
-    def run_detections(self, video_path):
+    def _annotate_frame(
+        self,
+        frame: np.ndarray,
+        detections: sv.Detections,
+        zones: list[sv.PolygonZone],
+        timers: list[FPSBasedTimer],
+    ) -> np.ndarray:
+        """
+        Dibuja polígonos de zonas, bounding boxes generales, IDs de persona
+        y cronómetro MM:SS para cada persona dentro de las zonas.
+        """
+        annotated_frame = frame.copy()
+
+        if len(detections) > 0:
+            box_annotator = sv.BoxAnnotator()
+            annotated_frame = box_annotator.annotate(
+                scene=annotated_frame,
+                detections=detections,
+            )
+
+            if (
+                hasattr(detections, "tracker_id")
+                and detections.tracker_id is not None
+                and len(detections.tracker_id) == len(detections)
+            ):
+                valid_tracker_ids = [tid for tid in detections.tracker_id if tid is not None]
+                if len(valid_tracker_ids) == len(detections.tracker_id):
+                    tracker_labels = [f"ID: {tracker_id}" for tracker_id in detections.tracker_id]
+                    label_annotator = sv.LabelAnnotator()
+                    annotated_frame = label_annotator.annotate(
+                        scene=annotated_frame,
+                        detections=detections,
+                        labels=tracker_labels,
+                    )
+
+        for idx, zone in enumerate(zones):
+            annotated_frame = sv.draw_polygon(
+                scene=annotated_frame,
+                polygon=zone.polygon,
+                color=COLORS.by_idx(idx),
+            )
+
+            if (
+                len(detections) > 0
+                and hasattr(detections, "tracker_id")
+                and detections.tracker_id is not None
+                and len(detections.tracker_id) > 0
+            ):
+                detections_in_zone = detections[zone.trigger(detections)]
+            else:
+                detections_in_zone = sv.Detections.empty()
+
+            if len(detections_in_zone) > 0:
+                time_in_zone = timers[idx].tick(detections_in_zone)
+            else:
+                time_in_zone = []
+
+            custom_color_lookup = np.full(detections_in_zone.class_id.shape, idx)
+
+            annotated_frame = COLOR_ANNOTATOR.annotate(
+                scene=annotated_frame,
+                detections=detections_in_zone,
+                custom_color_lookup=custom_color_lookup,
+            )
+            labels = (
+                [
+                    f"#{tracker_id} {int(time // 60):02d}:{int(time % 60):02d}"
+                    for tracker_id, time in zip(detections_in_zone.tracker_id, time_in_zone)
+                ]
+                if len(detections_in_zone) > 0 and detections_in_zone.tracker_id is not None
+                else []
+            )
+            annotated_frame = LABEL_ANNOTATOR.annotate(
+                scene=annotated_frame,
+                detections=detections_in_zone,
+                labels=labels,
+                custom_color_lookup=custom_color_lookup,
+            )
+
+        return annotated_frame
+
+    def run_detections(self, video_path: str, output_video_path: Optional[str] = None) -> Optional[str]:
+        """
+        Procesa el video con YOLO + ByteTrack, registra tiempos de permanencia en DB
+        y si se especifica `output_video_path`, genera el video anotado en formato MP4 (H.264).
+        """
         video_info = sv.VideoInfo.from_video_path(video_path=video_path)
-        tracker = sv.ByteTrack(
-            minimum_matching_threshold=0.7,
-            lost_track_buffer=60,
-            track_activation_threshold=0.60,
-            frame_rate=video_info.fps,
+        use_sv_bytetrack = hasattr(sv, "ByteTrack")
+        tracker = (
+            sv.ByteTrack(
+                minimum_matching_threshold=0.7,
+                lost_track_buffer=60,
+                track_activation_threshold=0.60,
+                frame_rate=video_info.fps,
+            )
+            if use_sv_bytetrack
+            else None
         )
 
         frames_generator = sv.get_video_frames_generator(video_path)
@@ -177,59 +269,122 @@ class TimeInZone:
             )
             for polygon in self.polygons
         ]
+        timers = [FPSBasedTimer(video_info.fps) for _ in zones]
 
         frame_count = 0
-        fps = video_info.fps
+        fps = video_info.fps or 30
         start_datetime = self._get_start_datetime()
 
-        for frame in frames_generator:
-            video_time = start_datetime + timedelta(seconds=frame_count / fps)
-            frame_count += 1
+        temp_raw_output = f"{output_video_path}.raw.mp4" if output_video_path else None
+        video_sink = sv.VideoSink(target_path=temp_raw_output, video_info=video_info) if temp_raw_output else None
 
-            results = self.model(frame, conf=self.confidence, iou=self.iou, verbose=False)[0]
-            detections = sv.Detections.from_ultralytics(results)
+        try:
+            if video_sink:
+                video_sink.__enter__()
 
-            # Filtrar por clases deseadas (personas = clase 0)
-            detections = detections[find_in_list(detections.class_id, self.classes)]
-            if len(detections) > 0:
-                detections = tracker.update_with_detections(detections)
-            else:
-                detections = sv.Detections.empty()
+            for frame in frames_generator:
+                video_time = start_datetime + timedelta(seconds=frame_count / fps)
+                frame_count += 1
 
-            # Filtrar detecciones para solo trackear las que están dentro de los polígonos
-            detections_in_zones = sv.Detections.empty()
-            if len(detections) > 0:
-                zone_detections_list = []
-                for zone in zones:
-                    zone_detections = detections[zone.trigger(detections)]
-                    if len(zone_detections) > 0:
-                        zone_detections_list.append(zone_detections)
-
-                if zone_detections_list:
-                    if len(zone_detections_list) == 1:
-                        detections_in_zones = zone_detections_list[0]
+                if use_sv_bytetrack and tracker is not None:
+                    results = self.model(frame, conf=self.confidence, iou=self.iou, verbose=False)[0]
+                    detections = sv.Detections.from_ultralytics(results)
+                    detections = detections[find_in_list(detections.class_id, self.classes)]
+                    if len(detections) > 0:
+                        detections = tracker.update_with_detections(detections)
                     else:
-                        combined_xyxy = np.concatenate([d.xyxy for d in zone_detections_list])
-                        combined_confidence = np.concatenate([d.confidence for d in zone_detections_list])
-                        combined_class_id = np.concatenate([d.class_id for d in zone_detections_list])
+                        detections = sv.Detections.empty()
+                else:
+                    # Compatible con supervision >= 0.28 usando ByteTrack nativo de Ultralytics
+                    results = self.model.track(
+                        frame,
+                        persist=True,
+                        conf=self.confidence,
+                        iou=self.iou,
+                        classes=self.classes,
+                        tracker="bytetrack.yaml",
+                        verbose=False,
+                    )[0]
+                    detections = sv.Detections.from_ultralytics(results)
+                    if len(detections) == 0 or detections.tracker_id is None:
+                        detections = sv.Detections.empty()
 
-                        combined_tracker_id = None
-                        if all(hasattr(d, "tracker_id") and d.tracker_id is not None for d in zone_detections_list):
-                            combined_tracker_id = np.concatenate([d.tracker_id for d in zone_detections_list])
+                detections_in_zones = sv.Detections.empty()
+                if len(detections) > 0:
+                    zone_detections_list = []
+                    for zone in zones:
+                        zone_detections = detections[zone.trigger(detections)]
+                        if len(zone_detections) > 0:
+                            zone_detections_list.append(zone_detections)
 
-                        detections_in_zones = sv.Detections(
-                            xyxy=combined_xyxy,
-                            confidence=combined_confidence,
-                            class_id=combined_class_id,
-                            tracker_id=combined_tracker_id,
-                        )
+                    if zone_detections_list:
+                        if len(zone_detections_list) == 1:
+                            detections_in_zones = zone_detections_list[0]
+                        else:
+                            combined_xyxy = np.concatenate([d.xyxy for d in zone_detections_list])
+                            combined_confidence = np.concatenate([d.confidence for d in zone_detections_list])
+                            combined_class_id = np.concatenate([d.class_id for d in zone_detections_list])
 
-            current_tracker_ids = (
-                detections_in_zones.tracker_id
-                if hasattr(detections_in_zones, "tracker_id") and detections_in_zones.tracker_id is not None
-                else []
-            )
-            self.handle_tracking_changes(current_tracker_ids, video_time)
+                            combined_tracker_id = None
+                            if all(hasattr(d, "tracker_id") and d.tracker_id is not None for d in zone_detections_list):
+                                combined_tracker_id = np.concatenate([d.tracker_id for d in zone_detections_list])
+
+                            detections_in_zones = sv.Detections(
+                                xyxy=combined_xyxy,
+                                confidence=combined_confidence,
+                                class_id=combined_class_id,
+                                tracker_id=combined_tracker_id,
+                            )
+
+                current_tracker_ids = (
+                    detections_in_zones.tracker_id
+                    if hasattr(detections_in_zones, "tracker_id") and detections_in_zones.tracker_id is not None
+                    else []
+                )
+                self.handle_tracking_changes(current_tracker_ids, video_time)
+
+                if video_sink:
+                    annotated_frame = self._annotate_frame(frame, detections, zones, timers)
+                    video_sink.write_frame(annotated_frame)
+
+        finally:
+            if video_sink:
+                video_sink.__exit__(None, None, None)
 
         final_video_time = start_datetime + timedelta(seconds=frame_count / fps)
         self.cleanup_active_tracks(final_video_time)
+
+        # Optimizar el video de salida con FFmpeg (H.264 + faststart) para reproducción universal
+        if output_video_path and temp_raw_output and os.path.isfile(temp_raw_output):
+            try:
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-i",
+                        temp_raw_output,
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "fast",
+                        "-crf",
+                        "23",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-movflags",
+                        "+faststart",
+                        output_video_path,
+                    ],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                os.remove(temp_raw_output)
+                print(f"🎥 Video procesado H.264 generado en: {output_video_path}")
+            except Exception as e:
+                print(f"⚠️ FFmpeg H.264 falló ({e}), conservando MP4 estándar de OpenCV")
+                shutil.move(temp_raw_output, output_video_path)
+
+            return output_video_path
+
+        return None
