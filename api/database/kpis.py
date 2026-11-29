@@ -1,6 +1,5 @@
 import psycopg2.extras
 from database.connection import get_db_connection
-from database.detections import InsertDetectionTime, InsertMultipleDetectionTimes
 
 
 def AverageTime(start_date_time, end_date_time):

@@ -93,3 +93,66 @@ def get_db_connection():
     except Exception as e:
         print(f"❌ Error al conectar con PostgreSQL: {e}")
         return None
+
+
+def init_db_schema() -> bool:
+    """
+    Asegura que las tablas e índices principales existan al iniciar la API.
+    """
+    ddl = """
+    CREATE TABLE IF NOT EXISTS public.zones (
+        id SERIAL PRIMARY KEY,
+        zone_name character varying(100) NOT NULL UNIQUE,
+        zone_type character varying(50) NOT NULL,
+        coordinates jsonb NOT NULL,
+        is_active boolean NOT NULL DEFAULT true,
+        created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
+        updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS public.detection_times (
+        id BIGSERIAL PRIMARY KEY,
+        zone_id integer NOT NULL,
+        time_s integer NOT NULL,
+        start_time timestamp with time zone NOT NULL,
+        end_time timestamp with time zone NOT NULL,
+        CONSTRAINT detection_times_zone_id_fkey FOREIGN KEY (zone_id)
+            REFERENCES public.zones (id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_detection_times_start_end
+        ON public.detection_times (start_time, end_time);
+
+    CREATE INDEX IF NOT EXISTS idx_detection_times_zone_start_end
+        ON public.detection_times (zone_id, start_time, end_time);
+
+    CREATE TABLE IF NOT EXISTS public.processes (
+        id BIGSERIAL PRIMARY KEY,
+        zone_id integer NOT NULL,
+        process_name character varying(255) NOT NULL,
+        model_id character varying(50) NOT NULL,
+        start_time timestamp with time zone NOT NULL,
+        end_time timestamp with time zone NOT NULL,
+        video_path character varying(255),
+        is_done boolean NOT NULL DEFAULT false,
+        CONSTRAINT processes_zone_id_fkey FOREIGN KEY (zone_id)
+            REFERENCES public.zones (id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_processes_zone_id
+        ON public.processes (zone_id);
+    """
+    conn = get_db_connection()
+    if not conn:
+        return False
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(ddl)
+        conn.commit()
+        return True
+    except Exception as e:
+        print(f"⚠️ No se pudo inicializar el esquema automáticamente: {e}")
+        conn.rollback()
+        return False
+    finally:
+        conn.close()

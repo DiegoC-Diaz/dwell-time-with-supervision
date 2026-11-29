@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState, useCallback } from 'react';
-import { Upload, Play, Camera, X, FileVideo } from 'lucide-react';
+import { Camera, X, FileVideo } from 'lucide-react';
 
 interface VideoUploadProps {
   onFrameExtracted?: (imageUrl: string) => void;

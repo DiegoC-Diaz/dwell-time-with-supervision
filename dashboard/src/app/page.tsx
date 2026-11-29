@@ -6,6 +6,8 @@ import { PrimaryMetricCards } from '@/components/PrimaryMetricCards';
 import { ZoneFilterDropdown } from '@/components/ZoneFilterDropdown';
 import { useDashboardData, transformToDashboardMetrics, useMaxTimePerPerson } from '@/lib/metricsHooks';
 
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+
 
 export default function Dashboard() {
   const [selectedDate, setSelectedDate] = useState<string | undefined>(undefined);
@@ -20,7 +22,7 @@ export default function Dashboard() {
     const fetchZoneName = async () => {
       if (selectedZoneId) {
         try {
-          const response = await fetch(`http://localhost:8000/api/zones/${selectedZoneId}`);
+          const response = await fetch(`${API_BASE_URL}/api/zones/${selectedZoneId}`);
           if (response.ok) {
             const zoneData = await response.json();
             setSelectedZoneName(zoneData.zone_name);

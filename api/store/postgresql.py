@@ -127,11 +127,9 @@ class PostgreSQLConnector:
 
     def close(self) -> None:
         """
-        Cierra la conexión con la base de datos.
+        Alias de disconnect() para cerrar la conexión con la base de datos.
         """
-        if self.connection:
-            self.connection.close()
-            self.connection = None
+        self.disconnect()
     
     def execute_insert(self, query: str, params: Optional[Tuple] = None) -> int:
         """

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { X, Download, Save, Trash2, RotateCcw } from 'lucide-react';
+import { Download, Save, Trash2, RotateCcw } from 'lucide-react';
 
 interface Point {
   x: number;
@@ -31,7 +31,6 @@ const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
   const imageRef = useRef<HTMLImageElement>(null);
   const [polygons, setPolygons] = useState<Polygon[]>([]);
   const [currentPolygon, setCurrentPolygon] = useState<Point[]>([]);
-  const [isDrawing, setIsDrawing] = useState(false);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -39,13 +38,6 @@ const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
   const [zoneName, setZoneName] = useState('');
   const [zoneType, setZoneType] = useState('detection');
   const [showSaveDialog, setShowSaveDialog] = useState(false);
-
-  // Cargar imagen cuando cambie la URL
-  useEffect(() => {
-    if (imageUrl) {
-      loadImage();
-    }
-  }, [imageUrl]);
 
   // Notificar cambios en polígonos
   useEffect(() => {
@@ -56,18 +48,6 @@ const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
       onPolygonsChange(completedPolygons);
     }
   }, [polygons, onPolygonsChange]);
-
-  const loadImage = () => {
-    if (!imageUrl) return;
-
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      imageRef.current = img;
-      drawCanvas();
-    };
-    img.src = imageUrl;
-  };
 
   const drawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
@@ -125,6 +105,19 @@ const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
       drawCurrentPolygon(ctx, currentPolygon, scaledX, scaledY, scaledWidth, scaledHeight);
     }
   }, [polygons, currentPolygon, scale, offset]);
+
+  // Cargar imagen cuando cambie la URL
+  useEffect(() => {
+    if (!imageUrl) return;
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      imageRef.current = img;
+      drawCanvas();
+    };
+    img.src = imageUrl;
+  }, [imageUrl, drawCanvas]);
 
   const drawPolygon = (
     ctx: CanvasRenderingContext2D,
@@ -446,11 +439,11 @@ const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
       <div className="p-3 bg-blue-50 border-b text-sm text-blue-800">
         <p><strong>Instrucciones para dibujar múltiples polígonos:</strong></p>
         <p>• Haz clic para agregar puntos al polígono actual</p>
-        <p>• Presiona "Completar Polígono" cuando hayas terminado (mínimo 3 puntos)</p>
+        <p>• Presiona &quot;Completar Polígono&quot; cuando hayas terminado (mínimo 3 puntos)</p>
         <p>• Puedes dibujar tantos polígonos como necesites en la misma imagen</p>
         <p>• Cada polígono tendrá un color diferente (P1, P2, P3, etc.)</p>
         <p>• Usa Ctrl+clic o rueda del mouse para hacer pan y zoom</p>
-        <p>• Presiona "Deshacer" para eliminar el último punto o polígono</p>
+        <p>• Presiona &quot;Deshacer&quot; para eliminar el último punto o polígono</p>
       </div>
 
       {/* Canvas */}

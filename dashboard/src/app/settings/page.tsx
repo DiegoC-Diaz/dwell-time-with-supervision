@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeft, Eye, Info, Settings as SettingsIcon, MapPin, Plus, Trash2, Edit3, X, Play } from 'lucide-react';
+import { ArrowLeft, Eye, Settings as SettingsIcon, MapPin, Plus, Trash2, X, Play } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import VideoUpload from '@/components/VideoUpload';
 import PolygonCanvas from '@/components/PolygonCanvas';
@@ -272,7 +272,7 @@ export default function Settings() {
                     <MapPin className="mx-auto h-12 w-12 text-gray-400" />
                     <h3 className="mt-2 text-sm font-medium text-gray-900">No hay zonas configuradas</h3>
                     <p className="mt-1 text-sm text-gray-500">
-                      Ve a la pestaña "Configuración de Zonas" para crear tu primera zona de detección.
+                      Ve a la pestaña &quot;Configuración de Zonas&quot; para crear tu primera zona de detección.
                     </p>
                   </div>
                 )}

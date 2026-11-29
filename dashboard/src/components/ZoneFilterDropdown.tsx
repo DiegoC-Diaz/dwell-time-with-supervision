@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import { ChevronDown, MapPin } from 'lucide-react';
 import { ZoneFilter } from '@/types/metrics';
 
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+
 interface ZoneFilterDropdownProps {
   selectedZoneId?: number;
   onZoneChange: (zoneId?: number) => void;
@@ -18,11 +20,11 @@ export function ZoneFilterDropdown({ selectedZoneId, onZoneChange }: ZoneFilterD
     const fetchZones = async () => {
       setLoading(true);
       try {
-        const response = await fetch('http://localhost:8000/api/zones');
+        const response = await fetch(`${API_BASE_URL}/api/zones`);
         if (response.ok) {
           const data = await response.json();
           if (data.success) {
-            const zoneFilters: ZoneFilter[] = data.zones.map((zone: any) => ({
+            const zoneFilters: ZoneFilter[] = data.zones.map((zone: { id: number; zone_name: string }) => ({
               id: zone.id,
               name: zone.zone_name
             }));

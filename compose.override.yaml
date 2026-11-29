@@ -1,0 +1,32 @@
+# Development overrides — loaded automatically alongside compose.yaml
+# Exposes local database port on loopback, mounts ./init and ./videos, and configures Compose Watch
+
+services:
+  db:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - ./init:/docker-entrypoint-initdb.d:ro
+
+  api:
+    volumes:
+      - ./videos:/data/videos
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./api
+          target: /app
+          ignore:
+            - __pycache__/
+            - venv/
+        - action: rebuild
+          path: ./api/requirements.txt
+
+  dashboard:
+    develop:
+      watch:
+        - action: sync
+          path: ./dashboard/src
+          target: /app/src
+        - action: rebuild
+          path: ./dashboard/package.json

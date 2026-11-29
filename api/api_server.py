@@ -10,20 +10,29 @@ from pydantic import BaseModel
 from typing import List, Optional
 import os
 from datetime import datetime
-import random
 import sys
 import threading
 import numpy as np
-from database.kpis import AverageTime, TotalVisitors, AverageTimePerZone, TotalVisitorsPerZone, PeakHour, PeakHourPerZone, MaxTimePerPerson, MaxTimePerPersonPerZone
+
+# Asegurar que el directorio raíz de la API esté en sys.path
+API_DIR = os.path.dirname(os.path.abspath(__file__))
+if API_DIR not in sys.path:
+    sys.path.insert(0, API_DIR)
+
+from database.connection import init_db_schema
+from database.kpis import (
+    AverageTime,
+    TotalVisitors,
+    AverageTimePerZone,
+    TotalVisitorsPerZone,
+    PeakHour,
+    PeakHourPerZone,
+    MaxTimePerPerson,
+    MaxTimePerPersonPerZone,
+)
 from database.detections import InsertDetectionTime, InsertMultipleDetectionTimes
 from database.zones import GetZones, GetZoneById, InsertZone, UpdateZone, DeleteZone, CheckZoneNameExists
 from database.processes import GetProcesses, GetProcessById, InsertProcess, UpdateProcess, DeleteProcess, GetProcessesByZone
-
-# Agregar el directorio store al path para importar PostgreSQLConnector
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'store'))
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'database'))
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'inference_engine'))
-
 from inference_engine.yolov11_time_in_zone import TimeInZone
 
 # Configuración de la aplicación
@@ -33,10 +42,16 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Configurar CORS para permitir comunicación con Next.js
+# Configurar CORS desde variable de entorno (separada por comas)
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],  # URL de Next.js
+    allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -167,22 +182,19 @@ def run_video_processing(process_id: int, zone_id: int, video_path: str, model_i
         # Convertir coordenadas de la zona a formato esperado por TimeInZone
         coordinates = zone_data["coordinates"]
         polygons = [np.array(polygon, np.int32) for polygon in coordinates]
-        print("polygons", polygons)
-        
         
         # Determinar la ruta del modelo basado en el model_id
+        default_weights = os.getenv("YOLO_WEIGHTS_PATH", "yolo11s.pt")
         model_paths = {
-            "yolo_v8": "yolo11s.pt",
-            "yolo_v7": "yolo11s.pt", 
-            "yolo_v5": "yolo11s.pt",
-            "yolo11s.pt": "yolo11s.pt",
-            "detectron2": "yolo11s.pt",  # Usar YOLO como fallback
-            "custom": "yolo11s.pt"
+            "yolo_v8": default_weights,
+            "yolo_v7": default_weights, 
+            "yolo_v5": default_weights,
+            "yolo11s.pt": default_weights,
+            "detectron2": default_weights,
+            "custom": default_weights
         }
-
-        print("polygons", polygons)
         
-        weights_path = model_paths.get(model_id, "yolo11s.pt")
+        weights_path = model_paths.get(model_id, default_weights)
         
         # Instanciar la clase TimeInZone
         time_in_zone = TimeInZone(
@@ -211,6 +223,12 @@ def run_video_processing(process_id: int, zone_id: int, video_path: str, model_i
         UpdateProcess(process_id, is_done=True)
 
 # Endpoints de la API
+@app.on_event("startup")
+async def on_startup():
+    """Inicializa el esquema de base de datos si aún no existe"""
+    init_db_schema()
+
+
 @app.get("/")
 async def root():
     """Endpoint de salud de la API"""
@@ -249,8 +267,7 @@ async def get_dashboard_data(viewMode: str = "daily", date: Optional[str] = None
     if peakHourData and isinstance(peakHourData, dict) and 'hour' in peakHourData:
         peakHour = f"{peakHourData['hour']:02d}:00"
     else:
-        # Fallback a hora aleatoria si no hay datos
-        peakHour = f"{random.randint(0, 23):02d}:00"
+        peakHour = "N/A"
 
     daily_kpi = DailyKPI(
         id="1",
