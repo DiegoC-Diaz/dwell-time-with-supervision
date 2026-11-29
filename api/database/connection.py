@@ -134,10 +134,18 @@ def init_db_schema() -> bool:
         start_time timestamp with time zone NOT NULL,
         end_time timestamp with time zone NOT NULL,
         video_path character varying(255),
+        processed_video_path character varying(255),
+        status character varying(30) NOT NULL DEFAULT 'processing',
         is_done boolean NOT NULL DEFAULT false,
         CONSTRAINT processes_zone_id_fkey FOREIGN KEY (zone_id)
             REFERENCES public.zones (id) ON DELETE CASCADE
     );
+
+    ALTER TABLE public.processes
+        ADD COLUMN IF NOT EXISTS processed_video_path character varying(255);
+
+    ALTER TABLE public.processes
+        ADD COLUMN IF NOT EXISTS status character varying(30) NOT NULL DEFAULT 'processing';
 
     CREATE INDEX IF NOT EXISTS idx_processes_zone_id
         ON public.processes (zone_id);
