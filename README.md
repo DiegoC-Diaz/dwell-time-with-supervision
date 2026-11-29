@@ -91,6 +91,15 @@ docker-compose up -d
 docker-compose ps
 ```
 
+or 
+
+```bash
+# levantar por separado
+docker-compose -f compose.yaml build api
+docker-compose -f compose.yaml build dashboard
+docker-compose -f compose.yaml up -d
+```
+
 ### 2. Verificar que los Servicios Estén Funcionando
 
 ```bash

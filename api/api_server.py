@@ -3,8 +3,9 @@ API REST para el dashboard de Computer Vision
 Comunicación entre Next.js y la aplicación Python de análisis de video
 """
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 import uvicorn
 from pydantic import BaseModel
 from typing import List, Optional
@@ -34,6 +35,15 @@ from database.detections import InsertDetectionTime, InsertMultipleDetectionTime
 from database.zones import GetZones, GetZoneById, InsertZone, UpdateZone, DeleteZone, CheckZoneNameExists
 from database.processes import GetProcesses, GetProcessById, InsertProcess, UpdateProcess, DeleteProcess, GetProcessesByZone
 from inference_engine.yolov11_time_in_zone import TimeInZone
+from store.azure_blob import (
+    PROCESSED_VIDEOS_DIR,
+    ensure_blob_containers,
+    save_and_upload_raw_video,
+    list_available_raw_videos,
+    resolve_raw_video_to_local,
+    upload_processed_video,
+    resolve_processed_video_to_local,
+)
 
 # Configuración de la aplicación
 app = FastAPI(
@@ -129,6 +139,8 @@ class ProcessUpdateRequest(BaseModel):
     start_time: Optional[str] = None
     end_time: Optional[str] = None
     video_path: Optional[str] = None
+    processed_video_path: Optional[str] = None
+    status: Optional[str] = None
     is_done: Optional[bool] = None
 
 class ProcessResponse(BaseModel):
@@ -139,6 +151,8 @@ class ProcessResponse(BaseModel):
     start_time: str
     end_time: str
     video_path: str
+    processed_video_path: Optional[str] = None
+    status: Optional[str] = None
     is_done: bool
     zone_name: Optional[str] = None
     zone_type: Optional[str] = None
@@ -156,27 +170,24 @@ class ProcessOperationResponse(BaseModel):
 # Función para ejecutar el procesamiento de video en un hilo separado
 def run_video_processing(process_id: int, zone_id: int, video_path: str, model_id: str, start_time: str, end_time: str):
     """
-    Ejecuta el procesamiento de video en un hilo separado
-    
-    Args:
-        process_id: ID del proceso
-        zone_id: ID de la zona
-        video_path: Ruta del video
-        model_id: ID del modelo a usar
-        start_time: Hora de inicio
-        end_time: Hora de fin (se usará en futuras versiones para filtrar el video)
+    Ejecuta el procesamiento de video en un hilo separado, genera el video anotado
+    y lo sube a Azure Blob Storage (`videos-processed`).
     """
     try:
         print(f"🎬 Iniciando procesamiento de video para proceso {process_id}")
         print(f"   Zona: {zone_id}")
-        print(f"   Video: {video_path}")
+        print(f"   Video ref: {video_path}")
         print(f"   Modelo: {model_id}")
+
+        # 1. Resolver el video de entrada (local o descargándolo desde Azure Blob Storage)
+        local_input_video = resolve_raw_video_to_local(video_path)
+        print(f"   Ruta local resuelta: {local_input_video}")
         
-        # Obtener las coordenadas de la zona
+        # 2. Obtener las coordenadas de la zona
         zone_data = GetZoneById(zone_id)
         if not zone_data:
             print(f"❌ Error: No se encontró la zona {zone_id}")
-            UpdateProcess(process_id, is_done=True)
+            UpdateProcess(process_id, status="failed", is_done=True)
             return
         
         # Convertir coordenadas de la zona a formato esperado por TimeInZone
@@ -202,31 +213,44 @@ def run_video_processing(process_id: int, zone_id: int, video_path: str, model_i
             start_time=start_time,
             weights_path=weights_path,
             classes=[0],  # Clase 0 = personas
-            zone_id=zone_id  # Pasar el zone_id
+            zone_id=zone_id
         )
         
         # Inicializar el modelo
         time_in_zone.init_model()
+
+        # Definir ruta de salida para el video procesado y anotado
+        os.makedirs(PROCESSED_VIDEOS_DIR, exist_ok=True)
+        processed_filename = f"process_{process_id}_annotated.mp4"
+        local_output_video = os.path.join(PROCESSED_VIDEOS_DIR, processed_filename)
         
-        # Ejecutar las detecciones
-        print(f"🚀 Ejecutando detecciones con OpenCV...")
-        time_in_zone.run_detections(video_path)
+        # Ejecutar las detecciones y grabar video anotado
+        print(f"🚀 Ejecutando detecciones y generando video procesado en {local_output_video}...")
+        time_in_zone.run_detections(local_input_video, output_video_path=local_output_video)
         
-        print(f"✅ Procesamiento completado para proceso {process_id}")
+        # Subir el video procesado a Azure Blob Storage (`videos-processed`)
+        processed_blob_name = upload_processed_video(local_output_video, blob_name=processed_filename)
         
-        # Marcar el proceso como completado
-        UpdateProcess(process_id, is_done=True)
+        print(f"✅ Procesamiento completado para proceso {process_id} -> {processed_blob_name}")
+        
+        # Marcar el proceso como completado con la referencia al video procesado
+        UpdateProcess(
+            process_id,
+            processed_video_path=processed_blob_name,
+            status="completed",
+            is_done=True,
+        )
         
     except Exception as e:
         print(f"❌ Error en procesamiento de video para proceso {process_id}: {e}")
-        # Marcar el proceso como completado incluso si hay error
-        UpdateProcess(process_id, is_done=True)
+        UpdateProcess(process_id, status="failed", is_done=True)
 
 # Endpoints de la API
 @app.on_event("startup")
 async def on_startup():
-    """Inicializa el esquema de base de datos si aún no existe"""
+    """Inicializa el esquema de base de datos y los contenedores de Azure Blob Storage"""
     init_db_schema()
+    ensure_blob_containers()
 
 
 @app.get("/")
@@ -765,6 +789,8 @@ async def get_processes():
                 start_time=process_data["start_time"],
                 end_time=process_data["end_time"],
                 video_path=process_data["video_path"],
+                processed_video_path=process_data.get("processed_video_path"),
+                status=process_data.get("status"),
                 is_done=process_data["is_done"],
                 zone_name=process_data["zone_name"],
                 zone_type=process_data["zone_type"]
@@ -814,6 +840,8 @@ async def get_process_by_id(process_id: int):
             start_time=process_data["start_time"],
             end_time=process_data["end_time"],
             video_path=process_data["video_path"],
+            processed_video_path=process_data.get("processed_video_path"),
+            status=process_data.get("status"),
             is_done=process_data["is_done"],
             zone_name=process_data["zone_name"],
             zone_type=process_data["zone_type"]
@@ -859,6 +887,8 @@ async def get_processes_by_zone(zone_id: int):
                 start_time=process_data["start_time"],
                 end_time=process_data["end_time"],
                 video_path=process_data["video_path"],
+                processed_video_path=process_data.get("processed_video_path"),
+                status=process_data.get("status"),
                 is_done=process_data["is_done"],
                 zone_name=process_data["zone_name"],
                 zone_type=process_data["zone_type"]
@@ -1070,6 +1100,8 @@ async def update_process(process_id: int, request: ProcessUpdateRequest):
             start_time=request.start_time,
             end_time=request.end_time,
             video_path=request.video_path,
+            processed_video_path=request.processed_video_path,
+            status=request.status,
             is_done=request.is_done
         )
         
@@ -1166,7 +1198,8 @@ async def get_process_status(process_id: int):
             "process_name": process_data["process_name"],
             "zone_name": process_data["zone_name"],
             "video_path": process_data["video_path"],
-            "status": "completed" if process_data["is_done"] else "processing"
+            "processed_video_path": process_data.get("processed_video_path"),
+            "status": process_data.get("status") or ("completed" if process_data["is_done"] else "processing")
         }
         
     except HTTPException:
@@ -1177,6 +1210,86 @@ async def get_process_status(process_id: int):
             status_code=500,
             detail=f"Error interno del servidor: {str(e)}"
         )
+
+
+@app.post("/api/videos/upload")
+async def upload_video(file: UploadFile = File(...)):
+    """
+    Sube un archivo de video a la caché local (/data/videos/raw) y a Azure Blob Storage (`videos-raw`).
+    """
+    try:
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="Nombre de archivo inválido")
+
+        allowed_exts = (".mp4", ".avi", ".mov", ".mkv", ".webm")
+        if not file.filename.lower().endswith(allowed_exts):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Formato no soportado. Use uno de: {', '.join(allowed_exts)}",
+            )
+
+        upload_info = save_and_upload_raw_video(file.file, file.filename)
+        return {
+            "success": True,
+            "message": "Video subido exitosamente",
+            **upload_info,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error inesperado en upload_video: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al subir video: {str(e)}")
+
+
+@app.get("/api/videos")
+async def list_videos():
+    """
+    Lista todos los videos subidos disponibles en Azure Blob Storage (`videos-raw`) y en caché local.
+    """
+    try:
+        videos = list_available_raw_videos()
+        return {
+            "success": True,
+            "videos": videos,
+        }
+    except Exception as e:
+        print(f"Error inesperado en list_videos: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al listar videos: {str(e)}")
+
+
+@app.get("/api/processes/{process_id}/download")
+async def download_processed_video(process_id: int):
+    """
+    Descarga el video procesado y anotado para un proceso completado
+    (desde caché local o descargándolo bajo demanda desde Azure Blob Storage `videos-processed`).
+    """
+    try:
+        process_data = GetProcessById(process_id)
+        if process_data is None:
+            raise HTTPException(status_code=404, detail=f"Proceso con ID {process_id} no encontrado")
+
+        processed_ref = process_data.get("processed_video_path")
+        if not processed_ref:
+            raise HTTPException(
+                status_code=404,
+                detail="El video procesado aún no está disponible para este proceso",
+            )
+
+        local_file_path = resolve_processed_video_to_local(processed_ref)
+        download_name = f"proceso_{process_id}_{os.path.basename(processed_ref)}"
+
+        return FileResponse(
+            path=local_file_path,
+            media_type="video/mp4",
+            filename=download_name,
+        )
+    except HTTPException:
+        raise
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        print(f"Error inesperado en download_processed_video: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al descargar video procesado: {str(e)}")
 
 
 if __name__ == "__main__":

@@ -1,42 +1,77 @@
 'use client';
 
-import { useState } from 'react';
-import { X, Play, Calendar, FileVideo, Settings, AlertCircle } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { X, Play, Calendar, FileVideo, Settings, AlertCircle, Upload, CheckCircle2 } from 'lucide-react';
 import { useProcesses, type ProcessRequest } from '@/lib/processHooks';
 
 interface ProcessFormProps {
   zoneId: number;
   zoneName: string;
   zoneType: string;
+  defaultVideoPath?: string;
   onClose: () => void;
   onSuccess: (message: string) => void;
 }
 
-export default function ProcessForm({ zoneId, zoneName, zoneType, onClose, onSuccess }: ProcessFormProps) {
+export default function ProcessForm({
+  zoneId,
+  zoneName,
+  zoneType,
+  defaultVideoPath = '',
+  onClose,
+  onSuccess,
+}: ProcessFormProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const [formData, setFormData] = useState<ProcessRequest>({
     zone_id: zoneId,
     process_name: '',
     model_id: 'yolo_v8',
     start_time: '',
     end_time: '',
-    video_path: ''
+    video_path: defaultVideoPath,
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const { createProcess, loading } = useProcesses();
+  const {
+    createProcess,
+    loading,
+    uploadedVideos,
+    fetchUploadedVideos,
+    uploadVideoFile,
+    uploadingVideo,
+    error: apiError,
+  } = useProcesses();
+
+  useEffect(() => {
+    fetchUploadedVideos().then((list) => {
+      if (!formData.video_path && list.length > 0) {
+        setFormData((prev) => ({ ...prev, video_path: list[0].blob_name }));
+      }
+    });
+  }, [fetchUploadedVideos, formData.video_path]);
 
   const handleInputChange = (field: keyof ProcessRequest, value: string) => {
-    setFormData(prev => ({
+    setFormData((prev) => ({
       ...prev,
-      [field]: value
+      [field]: value,
     }));
-    
-    // Limpiar error del campo cuando el usuario empiece a escribir
+
     if (errors[field]) {
-      setErrors(prev => ({
+      setErrors((prev) => ({
         ...prev,
-        [field]: ''
+        [field]: '',
       }));
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const uploaded = await uploadVideoFile(file);
+    if (uploaded) {
+      handleInputChange('video_path', uploaded.blob_name);
     }
   };
 
@@ -52,7 +87,7 @@ export default function ProcessForm({ zoneId, zoneName, zoneType, onClose, onSuc
     }
 
     if (!formData.video_path.trim()) {
-      newErrors.video_path = 'La ruta del video es requerida';
+      newErrors.video_path = 'Debes subir o seleccionar un archivo de video';
     }
 
     if (!formData.start_time) {
@@ -63,11 +98,10 @@ export default function ProcessForm({ zoneId, zoneName, zoneType, onClose, onSuc
       newErrors.end_time = 'La hora de fin es requerida';
     }
 
-    // Validar que start_time sea anterior a end_time
     if (formData.start_time && formData.end_time) {
       const startDate = new Date(formData.start_time);
       const endDate = new Date(formData.end_time);
-      
+
       if (startDate >= endDate) {
         newErrors.end_time = 'La hora de fin debe ser posterior a la hora de inicio';
       }
@@ -79,39 +113,35 @@ export default function ProcessForm({ zoneId, zoneName, zoneType, onClose, onSuc
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     if (!validateForm()) {
       return;
     }
 
-    // Convertir fechas del formato datetime-local al formato esperado por el API
     const processData = {
       ...formData,
       start_time: convertToApiDateTimeFormat(formData.start_time),
-      end_time: convertToApiDateTimeFormat(formData.end_time)
+      end_time: convertToApiDateTimeFormat(formData.end_time),
     };
 
     const success = await createProcess(processData);
-    
+
     if (success) {
-      onSuccess(`Proceso "${formData.process_name}" creado exitosamente para la zona "${zoneName}"`);
+      onSuccess(`Proceso "${formData.process_name}" iniciado en segundo plano para la zona "${zoneName}"`);
       onClose();
     }
   };
 
   const convertToApiDateTimeFormat = (dateTimeLocal: string): string => {
     if (!dateTimeLocal) return '';
-    // Convertir de "YYYY-MM-DDTHH:MM" a "YYYY-MM-DD HH:MM:SS"
     return dateTimeLocal.replace('T', ' ') + ':00';
   };
 
   const formatDateTimeLocal = (dateTime: string) => {
     if (!dateTime) return '';
-    // Si viene del API en formato "YYYY-MM-DD HH:MM:SS", convertir a "YYYY-MM-DDTHH:MM"
     if (dateTime.includes(' ')) {
       return dateTime.slice(0, 16).replace(' ', 'T');
     }
-    // Si ya está en formato datetime-local, devolverlo tal como está
     const date = new Date(dateTime);
     return date.toISOString().slice(0, 16);
   };
@@ -124,7 +154,6 @@ export default function ProcessForm({ zoneId, zoneName, zoneType, onClose, onSuc
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-        {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-200">
           <div className="flex items-center space-x-3">
             <div className="p-2 bg-blue-100 rounded-lg">
@@ -145,15 +174,21 @@ export default function ProcessForm({ zoneId, zoneName, zoneType, onClose, onSuc
           </button>
         </div>
 
-        {/* Form */}
         <form onSubmit={handleSubmit} className="p-6 space-y-6">
+          {apiError && (
+            <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700 flex items-center">
+              <AlertCircle className="h-4 w-4 mr-2 flex-shrink-0" />
+              <span>{apiError}</span>
+            </div>
+          )}
+
           {/* Información del Proceso */}
           <div className="space-y-4">
             <h3 className="text-lg font-medium text-gray-900 flex items-center">
               <Settings className="h-5 w-5 mr-2 text-gray-600" />
               Información del Proceso
             </h3>
-            
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="process_name" className="block text-sm font-medium text-gray-700 mb-1">
@@ -206,36 +241,89 @@ export default function ProcessForm({ zoneId, zoneName, zoneType, onClose, onSuc
             </div>
           </div>
 
-          {/* Información del Video */}
+          {/* Selección o Subida de Video a Azure Storage */}
           <div className="space-y-4">
             <h3 className="text-lg font-medium text-gray-900 flex items-center">
               <FileVideo className="h-5 w-5 mr-2 text-gray-600" />
-              Información del Video
+              Video a Procesar (Azure Blob Storage)
             </h3>
-            
+
+            {/* Botón para subir nuevo archivo desde la PC */}
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium text-blue-900">Subir nuevo video desde tu equipo</p>
+                <p className="text-xs text-blue-700">
+                  Se almacenará automáticamente en el contenedor <code>videos-raw</code> de Azure Storage
+                </p>
+              </div>
+              <div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="video/*"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingVideo}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400"
+                >
+                  <Upload className="h-4 w-4" />
+                  {uploadingVideo ? 'Subiendo...' : 'Seleccionar Video (.mp4)'}
+                </button>
+              </div>
+            </div>
+
+            {/* Selector de videos ya disponibles en Azure Storage */}
+            {uploadedVideos.length > 0 && (
+              <div>
+                <label htmlFor="existing_video" className="block text-sm font-medium text-gray-700 mb-1">
+                  O elegir un video ya subido en Azure Storage:
+                </label>
+                <select
+                  id="existing_video"
+                  value={formData.video_path}
+                  onChange={(e) => handleInputChange('video_path', e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                >
+                  <option value="">-- Selecciona un video --</option>
+                  {uploadedVideos.map((v) => (
+                    <option key={v.blob_name} value={v.blob_name}>
+                      {v.blob_name} ({(v.size_bytes / (1024 * 1024)).toFixed(1)} MB)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Campo de referencia de video seleccionada */}
             <div>
               <label htmlFor="video_path" className="block text-sm font-medium text-gray-700 mb-1">
-                Ruta del Video *
+                Archivo / Blob seleccionado *
               </label>
-              <input
-                type="text"
-                id="video_path"
-                value={formData.video_path}
-                onChange={(e) => handleInputChange('video_path', e.target.value)}
-                className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
-                  errors.video_path ? 'border-red-300' : 'border-gray-300'
-                }`}
-                placeholder="Ej: /videos/entrada_principal_2024.mp4"
-              />
+              <div className="relative">
+                <input
+                  type="text"
+                  id="video_path"
+                  value={formData.video_path}
+                  onChange={(e) => handleInputChange('video_path', e.target.value)}
+                  className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 ${
+                    errors.video_path ? 'border-red-300' : 'border-gray-300'
+                  }`}
+                  placeholder="Sube un archivo arriba o selecciona un blob existente"
+                />
+                {formData.video_path && (
+                  <CheckCircle2 className="h-5 w-5 text-green-600 absolute right-3 top-2.5" />
+                )}
+              </div>
               {errors.video_path && (
                 <p className="mt-1 text-sm text-red-600 flex items-center">
                   <AlertCircle className="h-4 w-4 mr-1" />
                   {errors.video_path}
                 </p>
               )}
-              <p className="mt-1 text-xs text-gray-500">
-                Ingresa la ruta completa del archivo de video a procesar
-              </p>
             </div>
           </div>
 
@@ -245,7 +333,7 @@ export default function ProcessForm({ zoneId, zoneName, zoneType, onClose, onSuc
               <Calendar className="h-5 w-5 mr-2 text-gray-600" />
               Horarios de Procesamiento
             </h3>
-            
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="start_time" className="block text-sm font-medium text-gray-700 mb-1">
@@ -289,7 +377,7 @@ export default function ProcessForm({ zoneId, zoneName, zoneType, onClose, onSuc
                 )}
               </div>
             </div>
-            
+
             <div className="flex gap-2">
               <button
                 type="button"
@@ -326,7 +414,7 @@ export default function ProcessForm({ zoneId, zoneName, zoneType, onClose, onSuc
             </button>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || uploadingVideo}
               className="px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-lg hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors flex items-center"
             >
               {loading ? (

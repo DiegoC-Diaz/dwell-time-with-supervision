@@ -1,24 +1,45 @@
 'use client';
 
-import { ArrowLeft, Eye, Settings as SettingsIcon, MapPin, Plus, Trash2, X, Play } from 'lucide-react';
+import { ArrowLeft, Eye, Settings as SettingsIcon, MapPin, Plus, Trash2, X, Play, Download, RefreshCw, Film, CheckCircle2, Clock, AlertTriangle } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import VideoUpload from '@/components/VideoUpload';
 import PolygonCanvas from '@/components/PolygonCanvas';
 import ProcessForm from '@/components/ProcessForm';
 import { useZones, type Point } from '@/lib/zonesHooks';
+import { useProcesses, getProcessDownloadUrl } from '@/lib/processHooks';
 
 export default function Settings() {
   const [activeTab, setActiveTab] = useState<'system' | 'zone-management' | 'zone-config'>('system');
   const [extractedFrameUrl, setExtractedFrameUrl] = useState<string>('');
+  const [lastUploadedBlobName, setLastUploadedBlobName] = useState<string>('');
   const [showSuccessMessage, setShowSuccessMessage] = useState<string>('');
   const [showProcessForm, setShowProcessForm] = useState(false);
   const [selectedZone, setSelectedZone] = useState<{ id: number; name: string; type: string } | null>(null);
-  
+
   const { zones, loading, error, fetchZones, createZone, deleteZone, clearError } = useZones();
+  const {
+    processes,
+    loading: processesLoading,
+    fetchProcesses,
+    deleteProcess,
+  } = useProcesses();
 
   useEffect(() => {
     fetchZones();
-  }, [fetchZones]);
+    fetchProcesses();
+  }, [fetchZones, fetchProcesses]);
+
+  // Auto-refrescar la lista de procesos cada 5 segundos mientras haya procesos en ejecución
+  useEffect(() => {
+    const hasRunning = processes.some((p) => !p.is_done || p.status === 'processing');
+    if (!hasRunning) return;
+
+    const timer = setInterval(() => {
+      fetchProcesses();
+    }, 5000);
+
+    return () => clearInterval(timer);
+  }, [processes, fetchProcesses]);
 
   const handleBackToDashboard = () => {
     window.location.href = '/';
@@ -30,7 +51,7 @@ export default function Settings() {
 
   const handleSaveZone = async (zoneName: string, zoneType: string, coordinates: Point[][]) => {
     const success = await createZone(zoneName, zoneType, coordinates);
-    
+
     if (success) {
       setShowSuccessMessage(`Zona "${zoneName}" creada exitosamente`);
       setTimeout(() => setShowSuccessMessage(''), 3000);
@@ -40,9 +61,19 @@ export default function Settings() {
   const handleDeleteZone = async (zoneId: number, zoneName: string) => {
     if (confirm(`¿Estás seguro de que quieres eliminar la zona "${zoneName}"?`)) {
       const success = await deleteZone(zoneId);
-      
+
       if (success) {
         setShowSuccessMessage(`Zona "${zoneName}" eliminada exitosamente`);
+        setTimeout(() => setShowSuccessMessage(''), 3000);
+      }
+    }
+  };
+
+  const handleDeleteProcess = async (processId: number, processName: string) => {
+    if (confirm(`¿Eliminar el proceso "${processName}"?`)) {
+      const success = await deleteProcess(processId);
+      if (success) {
+        setShowSuccessMessage(`Proceso "${processName}" eliminado`);
         setTimeout(() => setShowSuccessMessage(''), 3000);
       }
     }
@@ -60,6 +91,7 @@ export default function Settings() {
 
   const handleProcessSuccess = (message: string) => {
     setShowSuccessMessage(message);
+    fetchProcesses();
     setTimeout(() => setShowSuccessMessage(''), 5000);
   };
 
@@ -81,7 +113,7 @@ export default function Settings() {
               </div>
               <div>
                 <h1 className="text-2xl font-bold text-gray-900">Configuración</h1>
-                <p className="text-sm text-gray-600">Información del sistema</p>
+                <p className="text-sm text-gray-600">Gestión de zonas, videos en Azure Storage y procesos</p>
               </div>
             </div>
           </div>
@@ -91,7 +123,6 @@ export default function Settings() {
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="max-w-6xl mx-auto">
-          
           {/* Tabs Navigation */}
           <div className="bg-white rounded-lg shadow-sm border border-gray-200 mb-6">
             <div className="border-b border-gray-200">
@@ -119,7 +150,7 @@ export default function Settings() {
                 >
                   <div className="flex items-center gap-2">
                     <MapPin className="h-4 w-4" />
-                    Gestión de Zonas
+                    Gestión de Zonas y Procesos
                   </div>
                 </button>
                 <button
@@ -167,75 +198,63 @@ export default function Settings() {
             </div>
           )}
 
-          {/* Tab Content */}
+          {/* Tab Content: Sistema */}
           {activeTab === 'system' && (
-            <>
-              {/* Información del Sistema */}
-              <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 mb-8">
-                <div className="flex items-center mb-6">
-                  <div className="p-3 bg-blue-100 rounded-lg mr-4">
-                    <SettingsIcon className="h-6 w-6 text-blue-600" />
-                  </div>
-                  <div>
-                    <h2 className="text-xl font-semibold text-gray-900">Información del Sistema</h2>
-                    <p className="text-sm text-gray-600">Estado actual del dashboard y API</p>
-                  </div>
+            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-8 mb-8">
+              <div className="flex items-center mb-6">
+                <div className="p-3 bg-blue-100 rounded-lg mr-4">
+                  <SettingsIcon className="h-6 w-6 text-blue-600" />
                 </div>
-                
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="bg-gray-50 rounded-lg p-6">
-                    <h3 className="text-lg font-medium text-gray-900 mb-4">API Status</h3>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-gray-600">Endpoint Principal:</span>
-                        <span className="text-sm font-medium text-green-600">Activo</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-gray-600">Dashboard API:</span>
-                        <span className="text-sm font-medium text-green-600">Disponible</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-gray-600">Puerto:</span>
-                        <span className="text-sm font-medium text-gray-900">8000</span>
-                      </div>
+                <div>
+                  <h2 className="text-xl font-semibold text-gray-900">Información del Sistema</h2>
+                  <p className="text-sm text-gray-600">Estado actual del dashboard, API y Azure Blob Storage</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="bg-gray-50 rounded-lg p-6">
+                  <h3 className="text-lg font-medium text-gray-900 mb-4">Servicios</h3>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">FastAPI Server:</span>
+                      <span className="text-sm font-medium text-green-600">Activo (:8000)</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Almacenamiento de Videos:</span>
+                      <span className="text-sm font-medium text-blue-600">Azure Blob Storage (videos-raw / videos-processed)</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600">Base de Datos:</span>
+                      <span className="text-sm font-medium text-gray-900">PostgreSQL 15</span>
                     </div>
                   </div>
+                </div>
 
-                  <div className="bg-gray-50 rounded-lg p-6">
-                    <h3 className="text-lg font-medium text-gray-900 mb-4">Funcionalidades Disponibles</h3>
-                    <div className="space-y-3">
-                      <div className="flex items-center">
-                        <div className="w-2 h-2 bg-green-400 rounded-full mr-3"></div>
-                        <span className="text-sm text-gray-600">Métricas Diarias</span>
-                      </div>
-                      <div className="flex items-center">
-                        <div className="w-2 h-2 bg-green-400 rounded-full mr-3"></div>
-                        <span className="text-sm text-gray-600">Visitantes Totales</span>
-                      </div>
-                      <div className="flex items-center">
-                        <div className="w-2 h-2 bg-green-400 rounded-full mr-3"></div>
-                        <span className="text-sm text-gray-600">Tiempo Promedio</span>
-                      </div>
-                      <div className="flex items-center">
-                        <div className="w-2 h-2 bg-green-400 rounded-full mr-3"></div>
-                        <span className="text-sm text-gray-600">Hora Pico</span>
-                      </div>
-                      <div className="flex items-center">
-                        <div className="w-2 h-2 bg-green-400 rounded-full mr-3"></div>
-                        <span className="text-sm text-gray-600">Filtrado por Zona</span>
-                      </div>
+                <div className="bg-gray-50 rounded-lg p-6">
+                  <h3 className="text-lg font-medium text-gray-900 mb-4">Funcionalidades Disponibles</h3>
+                  <div className="space-y-3">
+                    <div className="flex items-center">
+                      <div className="w-2 h-2 bg-green-400 rounded-full mr-3"></div>
+                      <span className="text-sm text-gray-600">Subida de Videos a Azure Blob Storage</span>
+                    </div>
+                    <div className="flex items-center">
+                      <div className="w-2 h-2 bg-green-400 rounded-full mr-3"></div>
+                      <span className="text-sm text-gray-600">Generación y Descarga de Video Anotado (H.264)</span>
+                    </div>
+                    <div className="flex items-center">
+                      <div className="w-2 h-2 bg-green-400 rounded-full mr-3"></div>
+                      <span className="text-sm text-gray-600">Métricas de Permanencia y Hora Pico por Zona</span>
                     </div>
                   </div>
                 </div>
               </div>
-
-            </>
+            </div>
           )}
 
-          {/* Tab de Gestión de Zonas */}
+          {/* Tab de Gestión de Zonas y Procesos */}
           {activeTab === 'zone-management' && (
-            <div className="space-y-6">
-              {/* Lista de Zonas Existentes */}
+            <div className="space-y-8">
+              {/* 1. Lista de Zonas Existentes */}
               <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
                 <div className="flex items-center justify-between mb-6">
                   <div className="flex items-center">
@@ -249,13 +268,13 @@ export default function Settings() {
                       </p>
                     </div>
                   </div>
-                  
+
                   <button
                     onClick={() => fetchZones()}
                     disabled={loading}
                     className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400"
                   >
-                    <SettingsIcon className="h-4 w-4" />
+                    <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
                     Actualizar
                   </button>
                 </div>
@@ -286,7 +305,7 @@ export default function Settings() {
                             <h3 className="font-medium text-gray-900">{zone.zone_name}</h3>
                             <p className="text-sm text-gray-500 capitalize">{zone.zone_type}</p>
                           </div>
-                          
+
                           <div className="flex items-center space-x-1">
                             <button
                               onClick={() => handleProcessZone(zone.id, zone.zone_name, zone.zone_type)}
@@ -309,7 +328,7 @@ export default function Settings() {
                           <div className="text-xs text-gray-600">
                             <span className="font-medium">Polígonos:</span> {zone.coordinates.length}
                           </div>
-                          
+
                           {zone.coordinates.map((polygon, index) => (
                             <div key={index} className="text-xs text-gray-500">
                               <span className="font-medium">Polígono {index + 1}:</span> {polygon.length} puntos
@@ -324,15 +343,127 @@ export default function Settings() {
                             </div>
                             <button
                               onClick={() => handleProcessZone(zone.id, zone.zone_name, zone.zone_type)}
-                              className="flex items-center gap-1 px-2 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+                              className="flex items-center gap-1 px-2.5 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
                             >
                               <Play className="h-3 w-3" />
-                              Process
+                              Procesar Video
                             </button>
                           </div>
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Historial de Procesos y Descarga de Videos Procesados */}
+              <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+                <div className="flex items-center justify-between mb-6">
+                  <div className="flex items-center">
+                    <div className="p-3 bg-indigo-100 rounded-lg mr-4">
+                      <Film className="h-6 w-6 text-indigo-600" />
+                    </div>
+                    <div>
+                      <h2 className="text-xl font-semibold text-gray-900">Procesos y Videos Procesados</h2>
+                      <p className="text-sm text-gray-600">
+                        Sigue el estado del análisis con YOLO y descarga el video anotado resultante
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => fetchProcesses()}
+                    disabled={processesLoading}
+                    className="flex items-center gap-2 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${processesLoading ? 'animate-spin' : ''}`} />
+                    Refrescar
+                  </button>
+                </div>
+
+                {processes.length === 0 ? (
+                  <div className="text-center py-10 text-gray-500 text-sm">
+                    Aún no se han ejecutado procesos de análisis. Haz clic en &quot;Procesar Video&quot; sobre una zona configurada.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-gray-200 text-sm">
+                      <thead className="bg-gray-50">
+                        <tr>
+                          <th className="px-4 py-3 text-left font-medium text-gray-600">ID / Proceso</th>
+                          <th className="px-4 py-3 text-left font-medium text-gray-600">Zona</th>
+                          <th className="px-4 py-3 text-left font-medium text-gray-600">Video Fuente</th>
+                          <th className="px-4 py-3 text-left font-medium text-gray-600">Estado</th>
+                          <th className="px-4 py-3 text-right font-medium text-gray-600">Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {processes.map((proc) => {
+                          const status = proc.status || (proc.is_done ? 'completed' : 'processing');
+                          const canDownload = status === 'completed' && Boolean(proc.processed_video_path);
+
+                          return (
+                            <tr key={proc.id} className="hover:bg-gray-50">
+                              <td className="px-4 py-3">
+                                <div className="font-medium text-gray-900">
+                                  #{proc.id} — {proc.process_name}
+                                </div>
+                                <div className="text-xs text-gray-500">Modelo: {proc.model_id}</div>
+                              </td>
+                              <td className="px-4 py-3 text-gray-700">
+                                {proc.zone_name || `Zona #${proc.zone_id}`}
+                              </td>
+                              <td className="px-4 py-3">
+                                <code className="text-xs bg-gray-100 px-2 py-0.5 rounded text-gray-700">
+                                  {proc.video_path}
+                                </code>
+                              </td>
+                              <td className="px-4 py-3">
+                                {status === 'processing' && (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+                                    <Clock className="h-3.5 w-3.5 animate-spin" />
+                                    Procesando...
+                                  </span>
+                                )}
+                                {status === 'completed' && (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    Completado
+                                  </span>
+                                )}
+                                {status === 'failed' && (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                                    <AlertTriangle className="h-3.5 w-3.5" />
+                                    Error
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <div className="flex items-center justify-end gap-2">
+                                  {canDownload && (
+                                    <a
+                                      href={getProcessDownloadUrl(proc.id)}
+                                      download
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
+                                    >
+                                      <Download className="h-3.5 w-3.5" />
+                                      Descargar Video Procesado
+                                    </a>
+                                  )}
+                                  <button
+                                    onClick={() => handleDeleteProcess(proc.id, proc.process_name)}
+                                    className="p-1.5 text-gray-400 hover:text-red-600 rounded transition-colors"
+                                    title="Eliminar proceso"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </div>
@@ -342,7 +473,6 @@ export default function Settings() {
           {/* Tab de Configuración de Zonas */}
           {activeTab === 'zone-config' && (
             <div className="space-y-6">
-              {/* Crear Nueva Zona */}
               <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
                 <div className="flex items-center mb-6">
                   <div className="p-3 bg-purple-100 rounded-lg mr-4">
@@ -350,21 +480,22 @@ export default function Settings() {
                   </div>
                   <div>
                     <h2 className="text-xl font-semibold text-gray-900">Crear Nueva Zona</h2>
-                    <p className="text-sm text-gray-600">Carga un video y dibuja polígonos de detección</p>
+                    <p className="text-sm text-gray-600">
+                      Carga un video (se guardará automáticamente en Azure Storage) y dibuja los polígonos de detección
+                    </p>
                   </div>
                 </div>
 
                 <div className="space-y-6">
-                  {/* Panel de carga de video */}
                   <div className="space-y-4">
                     <h3 className="text-lg font-medium text-gray-900">1. Cargar Video</h3>
                     <VideoUpload
                       onFrameExtracted={handleFrameExtracted}
+                      onVideoUploaded={(blobName) => setLastUploadedBlobName(blobName)}
                       className="max-w-2xl"
                     />
                   </div>
 
-                  {/* Panel de canvas de polígonos */}
                   <div className="space-y-4">
                     <h3 className="text-lg font-medium text-gray-900">2. Dibujar Múltiples Polígonos</h3>
                     <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
@@ -388,6 +519,7 @@ export default function Settings() {
           zoneId={selectedZone.id}
           zoneName={selectedZone.name}
           zoneType={selectedZone.type}
+          defaultVideoPath={lastUploadedBlobName}
           onClose={handleCloseProcessForm}
           onSuccess={handleProcessSuccess}
         />

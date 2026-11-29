@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS public.processes
     start_time timestamp with time zone NOT NULL,
     end_time timestamp with time zone NOT NULL,
     video_path character varying(255),
+    processed_video_path character varying(255),
+    status character varying(30) NOT NULL DEFAULT 'processing',
     is_done boolean NOT NULL DEFAULT false,
     CONSTRAINT processes_zone_id_fkey FOREIGN KEY (zone_id)
         REFERENCES public.zones (id) ON DELETE CASCADE

@@ -19,6 +19,21 @@ services:
       retries: 5
       start_period: 10s
 
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.33.0
+    restart: unless-stopped
+    command: "azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --location /data --skipApiVersionCheck"
+    ports:
+      - "127.0.0.1:${AZURITE_BLOB_PORT:-10000}:10000"
+    volumes:
+      - azurite_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "node -e 'const net=require(\"net\");const s=net.connect(10000,\"127.0.0.1\",()=>{s.end();process.exit(0)});s.on(\"error\",()=>process.exit(1))'"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
   api:
     build:
       context: ./api
@@ -33,6 +48,9 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       VIDEOS_DIR: /data/videos
       YOLO_WEIGHTS_PATH: ${YOLO_WEIGHTS_PATH:-yolo11s.pt}
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;}
+      AZURE_CONTAINER_RAW: ${AZURE_CONTAINER_RAW:-videos-raw}
+      AZURE_CONTAINER_PROCESSED: ${AZURE_CONTAINER_PROCESSED:-videos-processed}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
@@ -40,6 +58,8 @@ services:
       - yolo_weights:/app/weights
     depends_on:
       db:
+        condition: service_healthy
+      azurite:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "python3 -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8000/\")'"]
@@ -85,5 +105,6 @@ services:
 volumes:
   postgres_data:
   pgadmin_data:
+  azurite_data:
   videos_data:
   yolo_weights:
