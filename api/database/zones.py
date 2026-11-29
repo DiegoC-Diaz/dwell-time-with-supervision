@@ -4,33 +4,9 @@ Funciones de base de datos para gestión de zonas de detección
 
 import psycopg2
 import psycopg2.extras
-from dotenv import load_dotenv
-import os
 import json
 from typing import List, Dict, Optional
-
-load_dotenv()
-
-
-def get_db_connection():
-    """
-    Crea y retorna una conexión a PostgreSQL
-    
-    Returns:
-        psycopg2.connection: Conexión a la base de datos
-    """
-    try:
-        connection = psycopg2.connect(
-            host=os.getenv("DB_HOST"),
-            port=os.getenv("DB_PORT"),
-            database=os.getenv("DB_NAME"),
-            user=os.getenv("DB_USER"),
-            password=os.getenv("DB_PASSWORD")
-        )
-        return connection
-    except Exception as e:
-        print(f"❌ Error al conectar con PostgreSQL: {e}")
-        return None
+from database.connection import get_db_connection
 
 
 def GetZones() -> Optional[List[Dict]]:

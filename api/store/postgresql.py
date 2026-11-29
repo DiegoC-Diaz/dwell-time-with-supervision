@@ -1,5 +1,7 @@
+import os
 import psycopg2
 import psycopg2.extras
+from psycopg2 import sql
 from typing import List, Dict, Any, Optional, Tuple
 import logging
 from contextlib import contextmanager
@@ -251,9 +253,11 @@ class PostgreSQLConnector:
         Returns:
             int: Número total de registros
         """
-        query = f"SELECT COUNT(*) as count FROM {table_name};"
-        result = self.execute_query(query)
-        return result[0]['count'] if result else 0
+        query = sql.SQL("SELECT COUNT(*) as count FROM {};").format(sql.Identifier(table_name))
+        with self.get_cursor() as cursor:
+            cursor.execute(query)
+            result = cursor.fetchone()
+            return result['count'] if result else 0
     
     def create_table(self, table_name: str, columns: Dict[str, str]) -> bool:
         """
@@ -267,8 +271,13 @@ class PostgreSQLConnector:
             bool: True si la tabla fue creada exitosamente
         """
         try:
-            columns_sql = ", ".join([f"{col} {dtype}" for col, dtype in columns.items()])
-            query = f"CREATE TABLE IF NOT EXISTS {table_name} ({columns_sql});"
+            col_defs = sql.SQL(", ").join(
+                sql.SQL("{} {}").format(sql.Identifier(col), sql.SQL(dtype))
+                for col, dtype in columns.items()
+            )
+            query = sql.SQL("CREATE TABLE IF NOT EXISTS {} ({});").format(
+                sql.Identifier(table_name), col_defs
+            )
             
             with self.get_cursor() as cursor:
                 cursor.execute(query)
@@ -291,7 +300,7 @@ class PostgreSQLConnector:
             bool: True si la tabla fue eliminada exitosamente
         """
         try:
-            query = f"DROP TABLE IF EXISTS {table_name};"
+            query = sql.SQL("DROP TABLE IF EXISTS {};").format(sql.Identifier(table_name))
             
             with self.get_cursor() as cursor:
                 cursor.execute(query)
@@ -306,11 +315,11 @@ class PostgreSQLConnector:
 
 # Ejemplo de uso
 if __name__ == "__main__":
-    # Configuración de conexión
+    # Configuración de conexión desde variables de entorno
     db_config = {
-        'host': 'localhost',
-        'database': 'vision_analytics',
-        'user': 'postgres',
-        'password': 'password',
-        'port': 5432
+        'host': os.getenv('DB_HOST', 'localhost'),
+        'database': os.getenv('DB_NAME', 'vision_analytics'),
+        'user': os.getenv('DB_USER', 'postgres'),
+        'password': os.getenv('DB_PASSWORD', ''),
+        'port': int(os.getenv('DB_PORT', '5432'))
     }

@@ -19,13 +19,17 @@ except ImportError:
     print("⚠️ No se pudo importar PostgreSQLConnector. Verifica que el módulo store esté disponible.")
     DB_AVAILABLE = False
 
-# Configuración de base de datos (misma que en la API)
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# Configuración de base de datos basada en variables de entorno
 DB_CONFIG = {
-    'host': 'localhost',
-    'database': 'vision_analytics', 
-    'user': 'postgres',
-    'password': 'VisionAnalytics2024!',
-    'port': 5432
+    'host': os.getenv('DB_HOST', 'localhost'),
+    'database': os.getenv('DB_NAME', 'vision_analytics'),
+    'user': os.getenv('DB_USER', 'postgres'),
+    'password': os.getenv('DB_PASSWORD', ''),
+    'port': int(os.getenv('DB_PORT', '5432')),
 }
 
 def get_db_connection() -> Optional[PostgreSQLConnector]:
@@ -78,7 +82,7 @@ def load_polygons(zone_id: int) -> List[np.ndarray]:
         # Query para obtener la zona específica
         query = """
         SELECT id, zone_name, zone_type, coordinates, is_active, created_at, updated_at
-        FROM vision_analytics.zones 
+        FROM public.zones 
         WHERE id = %s AND is_active = true
         """
         
@@ -90,13 +94,12 @@ def load_polygons(zone_id: int) -> List[np.ndarray]:
         zone_data = result[0]
         print(f"📍 Zona encontrada: '{zone_data['zone_name']}'")
         
-        # Extraer coordenadas
-        coordinates = zone_data.get('coordinates', {})
+        # Extraer coordenadas (soporta tanto lista directa de polígonos como dict {'polygons': [...]})
+        coordinates = zone_data.get('coordinates', [])
         if isinstance(coordinates, str):
             coordinates = json.loads(coordinates)
         
-        # Obtener polígonos
-        polygons_data = coordinates.get('polygons', [])
+        polygons_data = coordinates.get('polygons', []) if isinstance(coordinates, dict) else coordinates
         if not polygons_data:
             raise ValueError(f"No hay polígonos definidos para la zona {zone_id}")
         
@@ -147,7 +150,7 @@ def load_zone_info(zone_id: int) -> Optional[Dict[str, Any]]:
     try:
         query = """
         SELECT id, zone_name, zone_type, coordinates, is_active, created_at, updated_at
-        FROM vision_analytics.zones 
+        FROM public.zones 
         WHERE id = %s AND is_active = true
         """
         
@@ -160,17 +163,20 @@ def load_zone_info(zone_id: int) -> Optional[Dict[str, Any]]:
         zone_data = result[0]
         
         # Procesar coordenadas
-        coordinates = zone_data.get('coordinates', {})
+        coordinates = zone_data.get('coordinates', [])
         if isinstance(coordinates, str):
             coordinates = json.loads(coordinates)
+        
+        polygons_list = coordinates.get('polygons', []) if isinstance(coordinates, dict) else coordinates
+        description = coordinates.get('description', zone_data['zone_name']) if isinstance(coordinates, dict) else zone_data['zone_name']
         
         zone_info = {
             'id': zone_data['id'],
             'zone_name': zone_data['zone_name'],
             'zone_type': zone_data['zone_type'],
-            'polygons': coordinates.get('polygons', []),
-            'description': coordinates.get('description', zone_data['zone_name']),
-            'total_polygons': coordinates.get('total_polygons', len(coordinates.get('polygons', []))),
+            'polygons': polygons_list,
+            'description': description,
+            'total_polygons': len(polygons_list),
             'is_active': zone_data['is_active'],
             'created_at': zone_data['created_at'].isoformat() if zone_data['created_at'] else None,
             'updated_at': zone_data['updated_at'].isoformat() if zone_data['updated_at'] else None
@@ -203,7 +209,7 @@ def list_available_zones() -> List[Dict[str, Any]]:
     try:
         query = """
         SELECT id, zone_name, zone_type, coordinates, created_at
-        FROM vision_analytics.zones 
+        FROM public.zones 
         WHERE is_active = true
         ORDER BY created_at DESC
         """
@@ -212,16 +218,19 @@ def list_available_zones() -> List[Dict[str, Any]]:
         
         zones = []
         for zone_data in result:
-            coordinates = zone_data.get('coordinates', {})
+            coordinates = zone_data.get('coordinates', [])
             if isinstance(coordinates, str):
                 coordinates = json.loads(coordinates)
+            
+            polygons_list = coordinates.get('polygons', []) if isinstance(coordinates, dict) else coordinates
+            description = coordinates.get('description', zone_data['zone_name']) if isinstance(coordinates, dict) else zone_data['zone_name']
             
             zone_info = {
                 'id': zone_data['id'],
                 'zone_name': zone_data['zone_name'],
                 'zone_type': zone_data['zone_type'],
-                'total_polygons': len(coordinates.get('polygons', [])),
-                'description': coordinates.get('description', zone_data['zone_name']),
+                'total_polygons': len(polygons_list),
+                'description': description,
                 'created_at': zone_data['created_at'].isoformat() if zone_data['created_at'] else None
             }
             zones.append(zone_info)
